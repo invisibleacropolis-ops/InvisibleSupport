@@ -8,6 +8,7 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './tests',
+  testMatch: '**/*.spec.js',
   
   // Snapshot naming template for organized baseline storage
   snapshotPathTemplate: '{testDir}/__snapshots__/{testFilePath}/{arg}{ext}',
@@ -26,7 +27,7 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: 1, // Single worker for deterministic screenshots
-  reporter: 'html',
+  reporter: [['list'], ['html', { open: 'never' }]],
   
   use: {
     // Base URL for the local server
@@ -45,14 +46,17 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined },
+      },
     },
     // Firefox and WebKit optional for initial refactor speed
   ],
 
   // Run a local server before tests
   webServer: {
-    command: 'npx http-server . -p 8080 -c-1',
+    command: 'npm run serve',
     url: 'http://localhost:8080',
     reuseExistingServer: !process.env.CI,
     timeout: 120000,

@@ -1,8 +1,14 @@
 # Invisible Support Portal
 
-A static support upload portal built with vanilla ES modules and a vertical-slice structure. It runs directly from GitHub Pages with no build step, while durable private storage is provided by Supabase Auth, Supabase Storage, and a small metadata table.
+A static upload portal and personal image host. It runs directly from GitHub Pages with no build step. Supabase provides owner sign-in, private originals, and public direct links for images you choose to publish.
 
 For a complete engineering, maintenance, and troubleshooting reference, see the [Code Manual](docs/CodeMan.md).
+
+## Using the portal
+
+- **Get a direct image link:** Upload a JPEG, PNG, GIF, WebP, or AVIF. Check **Publish direct links** on upload, or select an existing image and click **Publish image**. Click **Copy** and paste the HTTPS URL into a chat, forum, or web page. The URL returns the image itself without a sign-in or expiry token. Whether a service shows an inline preview depends on that service.
+- **Keep an image private:** Publishing is off by default. **Unpublish** removes the public copy but keeps the original. Republish to get a new URL. Anyone who already cached or downloaded the image may retain it. Published files include their original embedded metadata.
+- **Customize desktop:** Use **Move** to drag any panel, its lower-right grip to resize, or its placement menu to dock left, right, or full width. Movement and resizing snap to the 24 px background grid; displaced panels move down rather than overlap. Keyboard: arrow keys on Move or Resize, Shift for four cells. Layout saves in this browser; **Reset layout** restores the default. Mobile remains stacked.
 
 ---
 
@@ -34,8 +40,8 @@ graph TD
 
 - `src/shared/services/auth-client.js` manages Supabase email magic-link sign-in and session state.
 - `src/shared/services/supabase-storage.js` uploads, downloads, lists, and deletes private assets through Supabase.
-- `src/shared/services/storage-manager.js` tracks storage usage and applies the configured budget.
-- `src/shared/config/supabase.js` contains the checked-in Supabase URL, publishable key, bucket name, table name, and default storage limit.
+- `src/shared/services/storage-manager.js` tracks logical asset usage. Supabase plan limits still apply, including the space and bandwidth for public copies.
+- `src/shared/config/supabase.js` contains the checked-in Supabase URL, publishable key, bucket names, and table name.
 
 ### Feature Slices
 
@@ -44,7 +50,7 @@ graph TD
 - Audio: searchable audio-only library, native streaming player, looping controls, and an optional reorderable queue over document assets.
 - Video: searchable video-only library, responsive native player, looping controls, and an optional reorderable queue over document assets.
 - Media uploads: dedicated queued Audio Upload and Video Upload panels with type validation, quota checks, progress, and drag-and-drop.
-- Settings: Supabase email sign-in, sign-out, storage limit, and connection test.
+- Settings: Supabase email sign-in, sign-out, storage usage, and connection test.
 
 ---
 
@@ -53,11 +59,11 @@ graph TD
 The portal uses:
 
 - Supabase email magic-link authentication.
-- One private Storage bucket: `invisible-support-assets`.
-- One RLS-protected metadata table: `public.assets`.
-- Storage object paths shaped as `{user_id}/{documents|images}/{asset_id}/{filename}`.
+- A private originals bucket: `invisible-support-assets`.
+- A public raster-image bucket: `invisible-support-public-images`. Reads by URL are anonymous; management stays owner-only.
+- An RLS-protected metadata table: `public.assets`.
 
-Run `supabase/schema.sql` in the Supabase SQL editor to create the bucket, table, indexes, and RLS policies.
+**Existing deployment:** Run [`supabase/migrations/20261205000000_public_images.sql`](supabase/migrations/20261205000000_public_images.sql) in the Supabase SQL editor before deploying this code. It does not publish any existing image. For a fresh backend, run `supabase/schema.sql` first. See [Setup](Setup.md) for the live checks.
 
 Only the Supabase publishable key belongs in browser code. Never commit a service role key.
 
@@ -66,15 +72,16 @@ Only the Supabase publishable key belongs in browser code. Never commit a servic
 ## First Run
 
 1. Create or open your Supabase project.
-2. Run `supabase/schema.sql`.
+2. For a fresh project, run `supabase/schema.sql`, then apply the public images migration linked above.
 3. In Supabase Auth settings, set the site URL to:
    `https://invisibleacropolis-ops.github.io/InvisibleSupport/`
 4. Add redirect URLs for:
    `https://invisibleacropolis-ops.github.io/InvisibleSupport/`
    and `http://localhost:8080/**`.
 5. Edit `src/shared/config/supabase.js` with your project URL and publishable key.
-6. Open the portal, enter your email in **Supabase storage**, and click **Send magic link**.
-7. After signing in, click **Test connection** and upload a file.
+6. Create or invite the owner account in Supabase Auth. Disable public sign-ups for a personal host.
+7. Open the portal, enter that email in **Supabase storage**, and click **Send magic link**.
+8. After signing in, click **Test connection** and follow the public-link check in [Setup](Setup.md).
 
 ---
 
@@ -97,9 +104,10 @@ The migration script reads `storage/documents.json`, `storage/images.json`, and 
 
 ## Development
 
-Serve locally with:
+Use Node.js 22 or later. Serve locally with:
 
-```powershell
+```sh
+npm ci
 npm run serve
 ```
 
@@ -107,11 +115,14 @@ Open `http://localhost:8080/`.
 
 Run browser tests with:
 
-```powershell
+```sh
+npx playwright install chromium
 npm test
 ```
 
-Run the real Supabase smoke test with a signed-in user access token:
+To use a system Chromium on Termux, set `PLAYWRIGHT_BROWSERS_PATH=0` and `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to its executable path. `tests/sql/public-images.sql` validates grants, migration idempotency, and RLS in an empty disposable PostgreSQL cluster; it must not be run on the live project.
+
+Run the real private-storage Supabase smoke test with a signed-in user access token:
 
 ```powershell
 $env:SUPABASE_URL = "https://<project-ref>.supabase.co"
@@ -123,3 +134,5 @@ npm run supabase:smoke
 ```
 
 The smoke script uploads a real temporary file, inserts metadata, reads it back, downloads the object, and deletes both row and object.
+
+Run `npm run health:check` for a **read-only production smoke test** of the database and anonymous image delivery. See [Production health](docs/PRODUCTION_HEALTH.md) for scheduling, alerting, and fixture setup.

@@ -2,9 +2,9 @@
  * @fileoverview Lazy Supabase browser client.
  */
 
-import { SUPABASE_CONFIG, isConfigured as hasSupabaseConfig } from '../config/supabase.js?v=20260706';
+import { SUPABASE_CONFIG, isConfigured as hasSupabaseConfig } from '../config/supabase.js';
 
-const SUPABASE_JS_URL = 'https://esm.sh/@supabase/supabase-js@2';
+const SUPABASE_JS_URL = 'https://esm.sh/@supabase/supabase-js@2.120.0?bundle&target=es2022';
 
 let clientPromise = null;
 
@@ -29,7 +29,10 @@ export async function getSupabaseClient() {
                     flowType: 'pkce',
                 },
             })
-        );
+        ).catch(error => {
+            clientPromise = null;
+            throw error;
+        });
     }
 
     return clientPromise;

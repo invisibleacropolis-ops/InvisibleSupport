@@ -3,7 +3,8 @@
  * The portal intentionally imposes no client-side storage limit.
  */
 
-import * as SupabaseStorage from './supabase-storage.js?v=20260706-2';
+import * as SupabaseStorage from './supabase-storage.js';
+import { t } from '../localization/index.js';
 
 // Track sizes by storage key
 const trackedSizes = new Map();
@@ -71,7 +72,7 @@ function notify(snapshot = buildSnapshot()) {
 /**
  * Persists asset metadata to Supabase and updates tracking
  */
-export async function persist(key, value) {
+export async function persist(key, value, changed = value) {
     const kind = resolveKind(key);
     if (!kind) {
         console.warn(`No asset kind registered for key: ${key}`);
@@ -79,8 +80,10 @@ export async function persist(key, value) {
     }
     const size = calculateSize(value);
     try {
-        const result = await SupabaseStorage.writeItems(kind, value);
-        manifestMeta.set(key, { sha: result.sha });
+        if (changed.length) {
+            const result = await SupabaseStorage.writeItems(kind, changed);
+            manifestMeta.set(key, { sha: result.sha });
+        }
         trackedSizes.set(key, size);
         notify();
         return value;

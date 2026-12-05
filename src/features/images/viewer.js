@@ -5,7 +5,7 @@
 
 import * as Utils from '../../shared/utils.js';
 import * as ImageStore from './store.js';
-import * as SupabaseStorage from '../../shared/services/supabase-storage.js';
+import { canPublishImage } from '../../shared/services/supabase-storage.js';
 
 let initialized = false;
 let canvas = null;
@@ -24,6 +24,8 @@ let altEl = null;
 let takenEl = null;
 let linkInput = null;
 let openLink = null;
+let sharing, copyButton, publishButton, linkRow, linkLabel, linkInfo, linkStatus;
+const pending = new Set();
 let exifContainer = null;
 let exifList = null;
 
@@ -71,8 +73,7 @@ function setFit(nextFit) {
 
 function clearMeta() {
     [nameEl, filenameEl, dimensionsEl, sizeEl, typeEl, altEl, takenEl].forEach(el => { if (el) el.textContent = '—'; });
-    if (linkInput) linkInput.value = '';
-    if (openLink) { openLink.href = '#'; openLink.setAttribute('aria-disabled', 'true'); }
+    renderLinks(null);
     if (exifList) exifList.textContent = '';
     if (exifContainer) exifContainer.hidden = true;
 }
@@ -109,7 +110,7 @@ function renderEmpty() {
     currentOrientation = 1;
     zoom = 100;
     if (zoomSlider) zoomSlider.value = '100';
-    if (preview) { preview.src = ''; preview.alt = ''; preview.hidden = true; preview.style.transform = ''; }
+    if (preview) { preview.removeAttribute('src'); preview.alt = ''; preview.hidden = true; preview.style.transform = ''; }
     if (emptyState) emptyState.hidden = false;
     if (controls) controls.hidden = true;
     if (meta) meta.hidden = true;
@@ -119,8 +120,34 @@ function renderEmpty() {
     focusCanvas();
 }
 
-function renderImage(image) {
+function renderLinks(image) {
+    const publicUrl = image?.publicUrl || '';
+    const previewUrl = publicUrl || image?.downloadUrl || '';
+    const supported = Boolean(image && canPublishImage(image.type));
+    if (sharing) sharing.hidden = !image;
+    if (linkInput) linkInput.value = publicUrl;
+    if (linkRow) linkRow.hidden = !publicUrl;
+    if (linkLabel) linkLabel.hidden = !publicUrl;
+    if (copyButton) copyButton.disabled = !publicUrl;
+    if (openLink) {
+        openLink.hidden = !previewUrl;
+        if (previewUrl) openLink.href = previewUrl; else openLink.removeAttribute('href');
+        openLink.textContent = publicUrl ? 'Open in new tab' : 'Open private preview';
+    }
+    if (publishButton) {
+        publishButton.hidden = !image || (!supported && !publicUrl);
+        publishButton.disabled = pending.has(image?.id);
+        publishButton.textContent = publicUrl ? 'Unpublish' : 'Publish image';
+    }
+    if (linkInfo) linkInfo.textContent = !image ? '' : publicUrl
+        ? 'Anyone with this URL can view the image without signing in.'
+        : supported ? 'Private. Publish to get a permanent direct link.'
+            : 'Private. Public links support JPEG, PNG, GIF, WebP and AVIF.';
+}
+
+function renderImage(image, focus = true) {
     if (!image) { renderEmpty(); return; }
+    if (currentId !== image.id && linkStatus) linkStatus.textContent = '';
     currentId = image.id;
     currentOrientation = image.exif?.orientation ?? 1;
     if (zoomSlider) zoomSlider.value = '100';
@@ -128,7 +155,7 @@ function renderImage(image) {
 
     if (preview) {
         const src = image.blobUrl || image.downloadUrl || '';
-        if (src) preview.src = src;
+        if (src) preview.src = src; else preview.removeAttribute('src');
         preview.alt = image.alt || image.title || image.name;
         preview.hidden = false;
     }
@@ -150,17 +177,11 @@ function renderImage(image) {
         takenEl.textContent = label || '—';
     }
 
-    if (linkInput) linkInput.value = image.blobUrl || image.downloadUrl || '';
-    if (openLink) {
-        const url = image.blobUrl || image.downloadUrl;
-        openLink.href = url || '#';
-        if (url) openLink.removeAttribute('aria-disabled'); else openLink.setAttribute('aria-disabled', 'true');
-    }
-
+    renderLinks(image);
     renderExif(image.exif);
     applyTransform();
     emitSelectionChange();
-    focusCanvas();
+    if (focus) focusCanvas();
 }
 
 export function init() {
@@ -184,28 +205,44 @@ export function init() {
     exifContainer = document.querySelector('[data-image-exif]');
     exifList = document.querySelector('[data-image-exif-list]');
 
-    if (openLink) {
-        openLink.addEventListener('click', async (e) => {
-            e.preventDefault();
-            if (openLink.getAttribute('aria-disabled') === 'true') return;
-            const image = currentId ? ImageStore.getImage(currentId) : null;
-            if (!image) return;
-            try {
-                if (image.repoPath && SupabaseStorage.isConfigured()) {
-                    const { arrayBuffer, contentType } = await SupabaseStorage.downloadFile(image.repoPath);
-                    const blob = new Blob([arrayBuffer], { type: contentType || image.type || 'application/octet-stream' });
-                    const blobUrl = URL.createObjectURL(blob);
-                    window.open(blobUrl, '_blank', 'noopener');
-                    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-                } else {
-                    const url = image.blobUrl || image.downloadUrl;
-                    if (url) window.open(url, '_blank', 'noopener');
-                }
-            } catch (err) {
-                console.warn('Failed to open image in new tab', err);
-            }
-        });
-    }
+    sharing = document.querySelector('[data-image-sharing]');
+    copyButton = document.querySelector('[data-image-copy]');
+    publishButton = document.querySelector('[data-image-publish]');
+    linkRow = document.querySelector('[data-image-link-row]');
+    linkLabel = document.querySelector('[data-image-link-label]');
+    linkInfo = document.querySelector('[data-image-link-info]');
+    linkStatus = document.querySelector('[data-image-link-status]');
+
+    copyButton?.addEventListener('click', async () => {
+        const url = linkInput.value;
+        const id = currentId;
+        if (!url) return;
+        const copied = await Utils.copyToClipboard(url);
+        if (id !== currentId || linkInput.value !== url) return;
+        linkStatus.textContent = copied ? 'Direct image link copied.' : 'Automatic copy is unavailable. Copy the selected link manually.';
+        if (!copied) { linkInput.focus(); linkInput.select(); }
+    });
+
+    publishButton?.addEventListener('click', async () => {
+        const image = ImageStore.getImage(currentId);
+        if (!image || pending.has(image.id)) return;
+        const publish = !image.publicUrl;
+        if (publish && !window.confirm('Publish this image? Anyone with the link can view it, including embedded image metadata.')) return;
+        pending.add(image.id);
+        renderLinks(image);
+        linkStatus.textContent = publish ? 'Publishing…' : 'Unpublishing…';
+        try {
+            await ImageStore.setPublic(image.id, publish);
+            if (currentId === image.id) linkStatus.textContent = publish
+                ? 'Image published. Copy the direct link to share it.'
+                : 'Public copy removed. External caches may still have it.';
+        } catch (err) {
+            if (currentId === image.id) linkStatus.textContent = err.message || 'Could not change image visibility.';
+        } finally {
+            pending.delete(image.id);
+            if (currentId === image.id) renderLinks(ImageStore.getImage(image.id));
+        }
+    });
 
     fitButtons.forEach(b => b.addEventListener('click', () => { const fit = b.dataset.imageFit; if (fit) setFit(fit); }));
     if (zoomSlider) {
@@ -216,7 +253,7 @@ export function init() {
     ImageStore.subscribe(items => {
         if (!currentId) { if (items.length === 0) renderEmpty(); return; }
         const match = items.find(i => i.id === currentId);
-        if (!match) renderEmpty(); else renderImage(match);
+        if (!match) renderEmpty(); else renderImage(match, false);
     });
 
     renderEmpty();

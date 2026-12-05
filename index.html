@@ -255,112 +255,20 @@
         gap: var(--space-xl);
       }
 
-      /* Split-pane: two panels separated by a draggable handle */
+      /* The HTML grouping supplies the default desktop rows and mobile order. */
       .split-pane {
-        display: flex;
-        align-items: stretch;
-        gap: 0;
+        display: grid;
+        grid-template-columns: minmax(0, var(--split-left, 50%)) minmax(0, 1fr);
+        gap: var(--space-xl);
       }
 
-      .split-pane > :first-child {
-        width: var(--split-left, 50%);
-        flex-shrink: 0;
-        min-width: 0;
+      .split-pane > .u-card {
         overflow: hidden;
-      }
-
-      .split-pane > :last-child {
-        flex: 1 1 0%;
-        min-width: 0;
-        overflow: hidden;
-      }
-
-      /* Gallery/library panes take their vertical cap from the viewer beside
-         them. The value is maintained by split-pane.js as viewer content and
-         horizontal widths change. */
-      .split-pane[data-match-viewer-height] {
-        align-items: flex-start;
-      }
-
-      .split-pane[data-match-viewer-height] > :first-child {
-        height: var(--matched-viewer-height, auto);
-      }
-
-      .split-pane[data-match-viewer-height] > :first-child.is-collapsed {
-        height: auto;
-      }
-
-      .split-pane[data-match-viewer-height] > .split-pane__handle {
-        align-self: stretch;
-      }
-
-      .split-pane__handle {
-        flex: 0 0 auto;
-        width: 22px;
-        cursor: col-resize;
-        background: transparent;
-        position: relative;
-        touch-action: none;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        z-index: 1;
-      }
-
-      .split-pane__handle::before {
-        content: '';
-        width: 4px;
-        height: 100%;
-        min-height: 4rem;
-        border-radius: 0;
-        background: color-mix(in srgb, var(--color-border) 60%, transparent 40%);
-        transition: background-color var(--transition-base), width var(--transition-base);
-      }
-
-      .split-pane__handle::after {
-        content: '';
-        position: absolute;
-        top: 50%;
-        left: 50%;
-        transform: translate(-50%, -50%);
-        width: 2px;
-        height: 2rem;
-        border-radius: 0;
-        background: color-mix(in srgb, var(--color-text-muted) 40%, transparent 60%);
-        transition: background-color var(--transition-base), height var(--transition-base);
-      }
-
-      .split-pane__handle:hover::before,
-      .split-pane__handle.is-dragging::before {
-        width: 6px;
-        background: color-mix(in srgb, var(--color-accent) 55%, transparent 45%);
-      }
-
-      .split-pane__handle:hover::after,
-      .split-pane__handle.is-dragging::after {
-        background: var(--color-accent);
-        height: 3rem;
-      }
-
-      .split-pane__handle:focus-visible {
-        outline: 1px solid var(--color-accent);
-        outline-offset: -1px;
-        border-radius: 0;
       }
 
       @media (max-width: 960px) {
         .split-pane {
-          flex-direction: column;
-          gap: var(--space-xl);
-        }
-
-        .split-pane > :first-child {
-          width: 100%;
-          flex-shrink: 1;
-        }
-
-        .split-pane__handle {
-          display: none;
+          grid-template-columns: minmax(0, 1fr);
         }
       }
 
@@ -1998,17 +1906,23 @@
         font-size: 0.85rem;
       }
     </style>
+    <link rel="stylesheet" href="./src/shared/ui/workspace.css" />
     <script src="https://documentcloud.adobe.com/view-sdk/main.js" defer></script>
   </head>
   <body class="theme">
     <main class="portal" id="support-portal">
       <header class="portal__header">
         <h1 class="portal__heading">Invisible Support</h1>
+        <div class="workspace-toolbar" data-workspace-toolbar hidden>
+          <p>Drag Move or the corner grip. Arrow keys snap one cell. Dock from each panel’s placement menu.</p>
+          <button class="u-btn u-btn--ghost u-btn--sm" type="button" data-workspace-reset>Reset layout</button>
+          <span class="visually-hidden" role="status" data-workspace-status></span>
+        </div>
       </header>
 
       <div class="portal__grid">
         <!-- Image gallery + image viewer -->
-        <div class="split-pane" data-split-id="img-split" data-match-viewer-height style="--split-left: 40%;">
+        <div class="split-pane" data-split-id="img-split" style="--split-left: 40%;">
           <article class="u-card image-gallery-card" aria-labelledby="image-gallery">
             <div class="u-card__header">
               <div class="u-card__header-row">
@@ -2041,18 +1955,6 @@
             </div>
           </article>
 
-          <div
-            class="split-pane__handle"
-            data-split-handle
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Drag to resize gallery and viewer panels"
-            aria-valuemin="15"
-            aria-valuemax="85"
-            aria-valuenow="40"
-            tabindex="0"
-          ></div>
-
           <article class="u-card image-viewer-card" aria-labelledby="image-viewer">
             <div class="u-card__header">
               <div class="u-card__header-row">
@@ -2061,8 +1963,21 @@
             </div>
 
             <div class="stack" data-image-viewer>
+              <div class="stack" data-image-sharing hidden>
+                <label class="u-card__subtitle" for="image-direct-link" data-image-link-label>Public direct image link</label>
+                <div class="viewer-card__link" data-image-link-row hidden>
+                  <input class="u-input viewer-card__link-input" type="text" readonly id="image-direct-link" data-image-link />
+                  <button class="u-btn u-btn--ghost" type="button" data-image-copy disabled>Copy</button>
+                </div>
+                <p class="portal__lede image-link-note" data-image-link-info></p>
+                <div class="image-link-actions">
+                  <a class="u-btn u-btn--ghost" target="_blank" rel="noopener noreferrer" data-image-open hidden>Open in new tab</a>
+                  <button class="u-btn u-btn--primary" type="button" data-image-publish hidden>Publish image</button>
+                </div>
+                <p class="image-link-note" role="status" data-image-link-status></p>
+              </div>
               <div class="image-viewer__canvas" data-image-canvas data-fit="contain">
-                <div class="image-viewer__empty" data-image-empty></div>
+                <div class="image-viewer__empty" data-image-empty>Select an image from the gallery.</div>
                 <img data-image-preview alt="" hidden />
               </div>
 
@@ -2123,30 +2038,13 @@
                   <div class="image-viewer__exif-list" data-image-exif-list></div>
                 </div>
 
-                <div class="stack">
-                  <span class="u-card__subtitle">Direct link</span>
-                  <div class="viewer-card__link">
-                    <input
-                      class="u-input viewer-card__link-input"
-                      type="text"
-                      readonly
-                      id="image-direct-link"
-                      data-image-link
-                      value=""
-                    />
-                    <button class="u-btn u-btn--ghost" type="button" data-copy-target="#image-direct-link">Copy</button>
-                    <a class="u-btn u-btn--primary" href="#" target="_blank" rel="noopener" data-image-open aria-disabled="true">
-                      Open in new tab
-                    </a>
-                  </div>
-                </div>
               </div>
             </div>
           </article>
         </div>
 
         <!-- Document library + document viewer -->
-        <div class="split-pane" data-split-id="doc-split" data-match-viewer-height style="--split-left: 45%;">
+        <div class="split-pane" data-split-id="doc-split" style="--split-left: 45%;">
           <article class="u-card library-card" aria-labelledby="asset-library">
             <div class="u-card__header">
               <div class="u-card__header-row">
@@ -2184,18 +2082,6 @@
               </div>
             </div>
           </article>
-
-          <div
-            class="split-pane__handle"
-            data-split-handle
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Drag to resize library and viewer panels"
-            aria-valuemin="15"
-            aria-valuemax="85"
-            aria-valuenow="45"
-            tabindex="0"
-          ></div>
 
           <article class="u-card viewer-card" aria-labelledby="document-viewer">
             <div class="u-card__header">
@@ -2251,7 +2137,7 @@
               </div>
 
               <div class="stack">
-                <span class="u-card__subtitle">Shareable link</span>
+                <label class="u-card__subtitle" for="viewer-direct-link">Temporary document link</label>
                 <div class="viewer-card__link">
                   <input
                     class="u-input viewer-card__link-input"
@@ -2272,7 +2158,7 @@
         </div>
 
         <!-- Audio library + audio player -->
-        <div class="split-pane" data-split-id="audio-split" data-match-viewer-height style="--split-left: 42%;">
+        <div class="split-pane" data-split-id="audio-split" style="--split-left: 42%;">
           <article class="u-card audio-library-card" aria-labelledby="audio-library">
             <div class="u-card__header">
               <div class="u-card__header-row">
@@ -2300,18 +2186,6 @@
               </p>
             </div>
           </article>
-
-          <div
-            class="split-pane__handle"
-            data-split-handle
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Drag to resize audio library and player panels"
-            aria-valuemin="15"
-            aria-valuemax="85"
-            aria-valuenow="42"
-            tabindex="0"
-          ></div>
 
           <article class="u-card audio-player-card" aria-labelledby="audio-player">
             <div class="u-card__header">
@@ -2370,7 +2244,7 @@
         </div>
 
         <!-- Video library + video player -->
-        <div class="split-pane" data-split-id="video-split" data-match-viewer-height style="--split-left: 42%;">
+        <div class="split-pane" data-split-id="video-split" style="--split-left: 42%;">
           <article class="u-card audio-library-card video-library-card" aria-labelledby="video-library">
             <div class="u-card__header">
               <div class="u-card__header-row">
@@ -2398,18 +2272,6 @@
               </p>
             </div>
           </article>
-
-          <div
-            class="split-pane__handle"
-            data-split-handle
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Drag to resize video library and player panels"
-            aria-valuemin="15"
-            aria-valuemax="85"
-            aria-valuenow="42"
-            tabindex="0"
-          ></div>
 
           <article class="u-card audio-player-card video-player-card" aria-labelledby="video-player">
             <div class="u-card__header">
@@ -2532,6 +2394,11 @@
                 </label>
               </div>
 
+              <label class="image-link-note">
+                <input type="checkbox" data-image-upload-public />
+                Publish direct links (JPEG, PNG, GIF, WebP, AVIF). Anyone with a link can view the original image, including embedded metadata.
+              </label>
+
               <div class="stack">
                 <span class="u-card__subtitle">Upload progress</span>
                 <div class="upload-progress" data-image-progress hidden>
@@ -2557,18 +2424,6 @@
               </div>
             </form>
           </article>
-
-          <div
-            class="split-pane__handle"
-            data-split-handle
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Drag to resize image upload and upload workflow panels"
-            aria-valuemin="15"
-            aria-valuemax="85"
-            aria-valuenow="50"
-            tabindex="0"
-          ></div>
 
         <article class="u-card upload-card" aria-labelledby="upload-workflow">
           <div class="u-card__header">
@@ -2755,18 +2610,6 @@
               </div>
             </form>
           </article>
-
-          <div
-            class="split-pane__handle"
-            data-split-handle
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Drag to resize audio and video upload panels"
-            aria-valuemin="15"
-            aria-valuemax="85"
-            aria-valuenow="50"
-            tabindex="0"
-          ></div>
 
           <article class="u-card upload-card video-upload-card" aria-labelledby="video-upload-title">
             <div class="u-card__header">
@@ -2970,7 +2813,7 @@
     </footer>
 
     <!-- ES Module entry point - loads before legacy inline scripts -->
-    <script type="module" src="./src/main.js?v=20260706-2"></script>
+    <script type="module" src="./src/main.js"></script>
 
   </body>
 </html>

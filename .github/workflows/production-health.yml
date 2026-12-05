@@ -1,0 +1,40 @@
+name: Production health
+
+on:
+  schedule:
+    # Three lightweight read-only runs daily, away from the top of the hour.
+    - cron: '23 2,10,18 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/production-health.yml'
+      - 'scripts/check-production.mjs'
+      - 'src/shared/config/supabase.js'
+      - 'supabase/migrations/**'
+      - 'tests/fixtures/production-health.png'
+      - 'tests/unit/production-health.test.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-health-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    # Forks must explicitly configure their own production checks.
+    if: github.repository == 'invisibleacropolis-ops/InvisibleSupport'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: node --test tests/unit/production-health.test.mjs
+      - run: node scripts/check-production.mjs

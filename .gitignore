@@ -11,6 +11,10 @@ dist/
 build/
 .cache/
 
+# Supabase CLI local project state
+supabase/.temp/
+supabase/.branches/
+
 # User Uploads (Local dev only)
 uploads/
 

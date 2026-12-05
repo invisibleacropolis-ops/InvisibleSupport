@@ -6,10 +6,11 @@
 import * as Utils from '../../shared/utils.js';
 import * as SupabaseStorage from '../../shared/services/supabase-storage.js';
 import * as DocumentStore from './store.js';
+import * as Notifications from '../../shared/ui/notifications.js';
 
 // Configuration
 const ADOBE_EMBED_CLIENT_ID = 'd6b613e7ac104dc49aae04788ff781df';
-const MAMMOTH_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js';
+const MAMMOTH_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/mammoth@1.13.0/mammoth.browser.min.js';
 const TEXT_CHAR_LIMIT = 100000;
 
 // Script loading state
@@ -311,6 +312,17 @@ export function init() {
             }
         });
     }
+
+    copyButton?.addEventListener('click', async () => {
+        const url = linkInput?.value;
+        if (!url) return;
+        if (await Utils.copyToClipboard(url)) {
+            Notifications.toast('Temporary document link copied.', 'success');
+        } else if (linkInput.value === url) {
+            linkInput.focus(); linkInput.select();
+            Notifications.toast('Automatic copy is unavailable. Copy the selected link manually.', 'info');
+        }
+    });
 
     selectInput?.addEventListener('change', e => {
         const id = e.target.value;

@@ -12,8 +12,6 @@ const STORAGE_KEY = 'invisibleSupport.documents';
 class DocumentStore extends BaseResourceStore {
     constructor() {
         super(STORAGE_KEY, 'uploads/documents');
-        // Load initial data
-        this.load();
     }
 
     /**

@@ -8,6 +8,7 @@ import * as Utils from '../utils.js';
 import * as Notifications from '../ui/notifications.js';
 import * as SupabaseStorage from './supabase-storage.js';
 import * as StorageManager from './storage-manager.js';
+import * as AuthClient from './auth-client.js';
 
 export class BaseResourceStore {
     /**
@@ -22,9 +23,15 @@ export class BaseResourceStore {
         this.items = [];
         this.listeners = new Set();
 
-        // Auto-subscribe to Supabase config changes
-        SupabaseStorage.subscribe(() => {
-            this.load();
+        this.ownerId = '';
+        AuthClient.subscribe(({ user }) => {
+            const ownerId = user?.id || '';
+            if (ownerId === this.ownerId) return;
+            this.ownerId = ownerId;
+            this.items = [];
+            this.notify();
+            if (ownerId) setTimeout(() => { if (ownerId === this.ownerId) this.load(); }, 0);
+            else StorageManager.persist(this.storageKey, [], []);
         });
     }
 
@@ -72,17 +79,18 @@ export class BaseResourceStore {
      * Persists items to storage
      * @param {Array} nextItems 
      */
-    async persist(nextItems) {
-        const serializable = this.toSerializable(nextItems);
-        await StorageManager.persist(this.storageKey, serializable);
+    async persist(nextItems, changed) {
+        await StorageManager.persist(this.storageKey, nextItems, this.toSerializable(changed));
     }
 
     /**
      * Loads items from storage
      */
     async load() {
+        const ownerId = this.ownerId;
         try {
             const stored = await StorageManager.read(this.storageKey);
+            if (ownerId !== this.ownerId) return;
             if (Array.isArray(stored)) {
                 // Default sort by updatedAt descending
                 this.items = this.hydrate(stored).sort(
@@ -92,6 +100,7 @@ export class BaseResourceStore {
                 this.items = [];
             }
         } catch (error) {
+            if (ownerId !== this.ownerId) return;
             if (error?.code !== 'config' && error?.code !== 'auth') {
                 console.error(`Failed to load stored items for ${this.storageKey}`, error);
             }
@@ -159,8 +168,10 @@ export class BaseResourceStore {
         const nextItems = [item, ...this.items].sort(
             (a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime()
         );
-        await this.persist(nextItems);
-        this.items = nextItems;
+        const ownerId = this.ownerId;
+        await this.persist(nextItems, [item]);
+        if (ownerId !== this.ownerId) return;
+        this.items = [item, ...this.items];
         this.notify();
     }
 
@@ -172,15 +183,8 @@ export class BaseResourceStore {
         const item = this.items.find((i) => i.id === id);
         if (!item) return;
 
-        try {
-            if (item.repoPath) {
-                await SupabaseStorage.deleteFile(
-                    item.repoPath,
-                    `Remove ${item.name || 'item'}`
-                );
-            }
-        } catch (error) {
-            console.warn(`Failed to delete remote item ${id}`, error);
+        if (item.repoPath) {
+            await SupabaseStorage.deleteFile(item.repoPath, { id, image: this.storageKey === 'invisibleSupport.images' });
         }
 
         if (item.blobUrl?.startsWith('blob:')) {
@@ -188,36 +192,16 @@ export class BaseResourceStore {
         }
 
         const nextItems = this.items.filter((i) => i.id !== id);
-        await this.persist(nextItems);
-        this.items = nextItems;
+        await this.persist(nextItems, []);
+        this.items = this.items.filter(i => i.id !== id);
         this.notify();
     }
 
     /**
-     * Clears all items and deletes Supabase objects.
+     * Delete per item so failed deletions stay visible and can be retried.
      */
     async clearAll() {
-        await Promise.all(
-            this.items.map((item) => {
-                if (!item.repoPath) return Promise.resolve();
-                return SupabaseStorage.deleteFile(
-                    item.repoPath,
-                    `Remove ${item.name || 'item'}`
-                ).catch((error) => {
-                    console.warn(`Failed to delete remote item ${item.id}`, error);
-                });
-            })
-        );
-
-        this.items.forEach((item) => {
-            if (item?.blobUrl?.startsWith('blob:')) {
-                Utils.revokeObjectUrl(item.blobUrl);
-            }
-        });
-
-        this.items = [];
-        await StorageManager.clear(this.storageKey);
-        this.notify();
+        for (const item of this.getAll()) await this.remove(item.id);
     }
 
     /**

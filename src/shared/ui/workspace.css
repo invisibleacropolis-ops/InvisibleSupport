@@ -1,0 +1,141 @@
+.portal__grid {
+    --workspace-cell: 24px;
+}
+
+.portal__header:has(.workspace-toolbar:not([hidden])) { max-width: none; }
+
+.workspace-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-xs) var(--space-md);
+}
+
+.workspace-toolbar p,
+.image-link-note {
+    color: var(--color-text-muted);
+    font-size: 0.85rem;
+    line-height: 1.5;
+    margin: 0;
+}
+
+.workspace-panel-controls,
+.workspace-resize,
+[hidden].workspace-toolbar,
+[data-image-sharing][hidden],
+[data-image-controls][hidden],
+[data-image-meta][hidden],
+[data-image-exif][hidden],
+[data-image-empty][hidden],
+[data-image-preview][hidden],
+[data-image-link-row][hidden],
+[data-image-open][hidden],
+[data-image-publish][hidden],
+[data-image-link-status]:empty {
+    display: none;
+}
+
+.workspace-content {
+    display: contents;
+}
+
+.image-link-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+}
+
+.is-workspace {
+    position: relative;
+    display: block;
+    height: var(--workspace-height);
+    background-image: linear-gradient(to right, #425f724d 1px, transparent 1px),
+                      linear-gradient(to bottom, #425f724d 1px, transparent 1px);
+    background-size: var(--workspace-cell) var(--workspace-cell);
+}
+
+.is-workspace > .split-pane { display: contents; }
+
+.is-workspace [data-workspace-panel] {
+    position: absolute;
+    left: var(--panel-x);
+    top: var(--panel-y);
+    width: var(--panel-w);
+    height: var(--panel-h);
+    min-width: 0;
+    padding: var(--space-sm);
+    gap: var(--space-sm);
+    overflow: hidden;
+    backdrop-filter: none;
+}
+
+.is-workspace [data-workspace-panel] > .u-card__header { flex: none; }
+.is-workspace .workspace-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+    gap: var(--space-lg);
+    padding-bottom: var(--space-sm);
+}
+
+.is-workspace .workspace-content > * { flex-shrink: 0; }
+.is-workspace .workspace-content > [hidden],
+.is-workspace .is-collapsed > .workspace-content,
+.is-workspace .is-collapsed > .workspace-resize { display: none; }
+
+.is-workspace .workspace-panel-controls {
+    display: flex;
+    gap: var(--space-xs);
+    flex-wrap: wrap;
+    font-size: 0.82rem;
+}
+
+.workspace-panel-controls button,
+.workspace-panel-controls select,
+.workspace-resize {
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-family: inherit;
+    font-size: inherit;
+    padding: 0.22rem 0.4rem;
+}
+
+.workspace-panel-controls :focus-visible,
+.workspace-resize:focus-visible { outline: 1px solid var(--color-accent); }
+.workspace-move { cursor: grab; touch-action: none; }
+.workspace-move:active { cursor: grabbing; }
+.workspace-panel-controls select { cursor: pointer; }
+
+.is-workspace .workspace-resize {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    width: 1.4rem;
+    height: 1.4rem;
+    padding: 0;
+    cursor: nwse-resize;
+    touch-action: none;
+}
+
+.is-workspace.is-adjusting { user-select: none; }
+.is-workspace [data-workspace-panel].is-adjusting {
+    z-index: 2;
+    border-color: var(--color-accent);
+}
+
+/* Let controls wrap when a panel is much narrower than the viewport. */
+.is-workspace .workspace-content .audio-player__transport {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+}
+
+.is-workspace .workspace-content .image-gallery__items--grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+}

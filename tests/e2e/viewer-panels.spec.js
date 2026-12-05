@@ -25,77 +25,58 @@ test.describe('Viewer panels', () => {
     await expect(videoPlayer.locator('[data-panel-toggle]')).toHaveCount(0);
   });
 
-  test('caps collection panels to their viewers and preserves horizontal resizing', async ({ page }) => {
+  test('snaps move and resize to the grid, docks without overlap, and restores the saved desktop layout', async ({ page }) => {
     await page.goto('/');
-    await page.waitForLoadState('networkidle');
+    const grid = page.locator('.portal__grid');
+    await expect(grid).toHaveClass(/is-workspace/);
+    await expect(grid.locator('[data-workspace-panel]')).toHaveCount(13);
+    await expect(grid.locator('.workspace-move:visible')).toHaveCount(13);
+    await expect(grid.locator('.workspace-resize:visible')).toHaveCount(13);
+    const gallery = grid.locator('[data-workspace-panel="image-gallery"]');
+    const viewer = grid.locator('[data-workspace-panel="image-viewer"]');
+    const geom = card => card.evaluate(el => ['x', 'y', 'w', 'h'].map(k => parseInt(el.style.getPropertyValue(`--panel-${k}`))));
+    const [x, y, w, h] = await geom(gallery);
+    const move = page.getByRole('button', { name: 'Move Image gallery', exact: true });
+    const handle = await move.boundingBox();
+    if (!handle) throw new Error('Expected the move handle');
+    await page.mouse.move(handle.x + 8, handle.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + 45, handle.y + 39);
+    await page.mouse.up();
+    expect(await geom(gallery)).toEqual([x + 48, y + 24, w, h]);
+    expect((await geom(viewer))[1]).toBeGreaterThan(y);
 
-    const pairs = [
-      {
-        split: page.locator('[data-split-id="img-split"]'),
-        collection: page.locator('article[aria-labelledby="image-gallery"]'),
-        viewer: page.locator('article[aria-labelledby="image-viewer"]'),
-        scrollRegion: page.locator('[data-image-gallery-items]'),
-      },
-      {
-        split: page.locator('[data-split-id="doc-split"]'),
-        collection: page.locator('article[aria-labelledby="asset-library"]'),
-        viewer: page.locator('article[aria-labelledby="document-viewer"]'),
-        scrollRegion: page.locator('.library-card__table'),
-      },
-      {
-        split: page.locator('[data-split-id="audio-split"]'),
-        collection: page.locator('article[aria-labelledby="audio-library"]'),
-        viewer: page.locator('article[aria-labelledby="audio-player"]'),
-        scrollRegion: page.locator('[data-audio-library-items]'),
-      },
-      {
-        split: page.locator('[data-split-id="video-split"]'),
-        collection: page.locator('article[aria-labelledby="video-library"]'),
-        viewer: page.locator('article[aria-labelledby="video-player"]'),
-        scrollRegion: page.locator('[data-video-library-items]'),
-      },
-    ];
+    const resize = page.getByRole('button', { name: 'Resize Image gallery', exact: true });
+    await resize.press('ArrowDown');
+    await resize.press('ArrowRight');
+    expect(await geom(gallery)).toEqual([x + 48, y + 24, w + 24, h + 24]);
+    await resize.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    const grip = await resize.boundingBox();
+    if (!grip) throw new Error('Expected the resize handle');
+    await page.mouse.move(grip.x + 5, grip.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(grip.x - 19, grip.y - 19);
+    await page.mouse.up();
+    expect(await geom(gallery)).toEqual([x + 48, y + 24, w, h]);
 
-    for (const pair of pairs) {
-      await expect.poll(async () => {
-        const collectionBox = await pair.collection.boundingBox();
-        const viewerBox = await pair.viewer.boundingBox();
-        return Math.abs((collectionBox?.height ?? 0) - (viewerBox?.height ?? 0));
-      }).toBeLessThanOrEqual(1);
+    const dock = page.getByRole('combobox', { name: 'Dock Image gallery', exact: true });
+    await dock.selectOption('right');
+    const docked = await geom(gallery);
+    const width = await grid.evaluate(el => el.clientWidth);
+    expect(docked[0] + docked[2]).toBe(Math.floor(width / 24) * 24);
 
-      await expect.poll(async () => pair.scrollRegion.evaluate(
-        element => getComputedStyle(element).overflowY
-      )).toBe('auto');
-
-      const handle = pair.split.locator('[data-split-handle]');
-      const initialPosition = Number(await handle.getAttribute('aria-valuenow'));
-      const initialCollectionWidth = (await pair.collection.boundingBox())?.width ?? 0;
-
-      await handle.focus();
-      await handle.press('ArrowRight');
-
-      await expect(handle).toHaveAttribute('aria-valuenow', String(initialPosition + 1));
-      await expect.poll(async () => (await pair.collection.boundingBox())?.width ?? 0)
-        .toBeGreaterThan(initialCollectionWidth);
-
-      const widthAfterKeyboardResize = (await pair.collection.boundingBox())?.width ?? 0;
-      const handleBox = await handle.boundingBox();
-      if (!handleBox) throw new Error('Expected the horizontal split handle to be visible');
-
-      await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(handleBox.x + handleBox.width / 2 + 40, handleBox.y + handleBox.height / 2);
-      await page.mouse.up();
-
-      await expect.poll(async () => (await pair.collection.boundingBox())?.width ?? 0)
-        .toBeGreaterThan(widthAfterKeyboardResize);
-
-      await expect.poll(async () => {
-        const collectionBox = await pair.collection.boundingBox();
-        const viewerBox = await pair.viewer.boundingBox();
-        return Math.abs((collectionBox?.height ?? 0) - (viewerBox?.height ?? 0));
-      }).toBeLessThanOrEqual(1);
-    }
+    await page.reload();
+    await expect(dock).toHaveValue('right');
+    expect(await geom(gallery)).toEqual(docked);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(grid).not.toHaveClass(/is-workspace/);
+    await expect(dock).toBeHidden();
+    expect((await viewer.boundingBox())?.y).toBeGreaterThan((await gallery.boundingBox())?.y ?? 0);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(dock).toBeVisible();
+    expect(await geom(gallery)).toEqual(docked);
+    await page.getByRole('button', { name: 'Reset layout', exact: true }).click();
+    expect(await geom(gallery)).toEqual([x, y, w, h]);
   });
 
   test('provides native audio transport and an optional playlist queue', async ({ page }) => {
@@ -164,11 +145,8 @@ test.describe('Viewer panels', () => {
     await expect(player.locator('[data-video-loop]')).toHaveValue('off');
   });
 
-  test('provides dedicated audio and video upload panels with a resizable split', async ({ page }) => {
+  test('provides independent, dockable audio and video upload panels', async ({ page }) => {
     await page.goto('/');
-    await page.waitForLoadState('networkidle');
-
-    const split = page.locator('[data-split-id="media-upload-split"]');
     const audioUpload = page.locator('article[aria-labelledby="audio-upload-title"]');
     const videoUpload = page.locator('article[aria-labelledby="video-upload-title"]');
     const audioInput = audioUpload.locator('[data-media-file-input]');
@@ -181,27 +159,11 @@ test.describe('Viewer panels', () => {
     await expect(audioUpload.locator('[data-media-upload-queue]')).toBeHidden();
     await expect(videoUpload.locator('[data-media-upload-queue]')).toBeHidden();
 
-    const handle = split.locator('[data-split-handle]');
-    const initialPosition = Number(await handle.getAttribute('aria-valuenow'));
     const initialWidth = (await audioUpload.boundingBox())?.width ?? 0;
-
-    await handle.focus();
-    await handle.press('ArrowRight');
-
-    await expect(handle).toHaveAttribute('aria-valuenow', String(initialPosition + 1));
-    await expect.poll(async () => (await audioUpload.boundingBox())?.width ?? 0)
-      .toBeGreaterThan(initialWidth);
-
-    const keyboardWidth = (await audioUpload.boundingBox())?.width ?? 0;
-    const handleBox = await handle.boundingBox();
-    if (!handleBox) throw new Error('Expected the media upload split handle to be visible');
-
-    await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(handleBox.x + handleBox.width / 2 + 40, handleBox.y + handleBox.height / 2);
-    await page.mouse.up();
-
-    await expect.poll(async () => (await audioUpload.boundingBox())?.width ?? 0)
-      .toBeGreaterThan(keyboardWidth);
+    await audioUpload.getByRole('combobox', { name: 'Dock Audio Upload' }).selectOption('full');
+    await expect.poll(async () => (await audioUpload.boundingBox())?.width ?? 0).toBeGreaterThan(initialWidth);
+    const audioBox = await audioUpload.boundingBox();
+    const videoBox = await videoUpload.boundingBox();
+    expect(videoBox?.y).toBeGreaterThan((audioBox?.y ?? 0) + (audioBox?.height ?? 0));
   });
 });

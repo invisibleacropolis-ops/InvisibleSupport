@@ -1,5 +1,6 @@
 -- Invisible Support Supabase setup.
--- Run this in the Supabase SQL editor for the target project.
+-- Run this in the Supabase SQL editor for a fresh project, then apply
+-- migrations in supabase/migrations/ in order.
 
 insert into storage.buckets (id, name, public)
 values ('invisible-support-assets', 'invisible-support-assets', false)
@@ -28,6 +29,11 @@ create index if not exists assets_owner_kind_updated_idx
   on public.assets (owner_id, kind, updated_at desc);
 
 alter table public.assets enable row level security;
+
+-- New Supabase projects need explicit Data API grants. Anonymous clients
+-- use only the separate public Storage endpoint, never the metadata table.
+revoke all on table public.assets from public, anon, authenticated;
+grant select, insert, update, delete on table public.assets to authenticated, service_role;
 
 drop policy if exists "assets_select_own" on public.assets;
 drop policy if exists "assets_insert_own" on public.assets;

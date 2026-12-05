@@ -3,8 +3,16 @@
  */
 
 import { t } from '../localization/index.js';
-import { SUPABASE_CONFIG, isConfigured as hasSupabaseConfig } from '../config/supabase.js?v=20260706-2';
-import { getSupabaseClient } from './supabase-client.js?v=20260706-2';
+import { SUPABASE_CONFIG, isConfigured as hasSupabaseConfig } from '../config/supabase.js';
+import { getSupabaseClient } from './supabase-client.js';
+
+// Only browser- and chat-friendly raster formats may be published. Keep the
+// same allowlist in supabase/migrations/20261205000000_public_images.sql.
+const PUBLIC_IMAGE_EXTENSIONS = new Map([
+    ['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/gif', 'gif'],
+    ['image/webp', 'webp'], ['image/avif', 'avif'],
+]);
+export const canPublishImage = type => PUBLIC_IMAGE_EXTENSIONS.has(type);
 
 const LEGACY_CONFIG_KEY = 'invisibleSupport.supabaseConfig';
 const TUS_CLIENT_URL = 'https://esm.sh/tus-js-client@4.3.1/lib.esm/browser/index.js';
@@ -232,8 +240,13 @@ function itemToRow(item, kind, ownerId) {
     };
 }
 
+function publicUrlFor(client, path) {
+    return path ? client.storage.from(SUPABASE_CONFIG.publicImagesBucket).getPublicUrl(path).data.publicUrl : '';
+}
+
 async function rowToItem(client, row) {
-    const downloadUrl = await signedUrlFor(client, row.storage_path);
+    const publicUrl = publicUrlFor(client, row.public_path);
+    const downloadUrl = publicUrl || await signedUrlFor(client, row.storage_path);
     return {
         id: row.id,
         name: row.name || '',
@@ -248,6 +261,8 @@ async function rowToItem(client, row) {
         exif: row.exif || {},
         updatedAt: row.updated_at || row.created_at || '',
         repoPath: row.storage_path || '',
+        publicPath: row.public_path || '',
+        publicUrl,
         sha: '',
         downloadUrl,
         blobUrl: downloadUrl,
@@ -256,7 +271,9 @@ async function rowToItem(client, row) {
 
 function makeStoragePath(userId, kind, id, name) {
     const folder = kind === 'image' ? 'images' : 'documents';
-    const safeName = encodeURIComponent(name || 'upload.bin');
+    const extension = name?.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toLowerCase() || 'bin';
+    // Image filenames are metadata; storage keys are ASCII and never depend on URL escaping.
+    const safeName = kind === 'image' ? `image.${extension}` : encodeURIComponent(name || 'upload.bin');
     return `${userId}/${folder}/${id}/${safeName}`;
 }
 
@@ -316,12 +333,11 @@ export async function writeItems(kind, items) {
 export async function clearItems(kind) {
     const client = await getSupabaseClient();
     await requireUser(client);
-    const { error } = await client
-        .from(SUPABASE_CONFIG.assetsTable)
-        .delete()
-        .eq('kind', kind);
-    if (error) {
-        console.warn('Failed to clear Supabase asset rows', error);
+    const { data, error } = await client.from(SUPABASE_CONFIG.assetsTable)
+        .select('id,storage_path').eq('kind', kind);
+    if (error) throw createUploadError(error);
+    for (const row of data || []) {
+        await deleteFile(row.storage_path, { id: row.id, image: kind === 'image' });
     }
 }
 
@@ -389,6 +405,7 @@ export async function uploadFileObject(path, file, progressCallback) {
             .from(SUPABASE_CONFIG.bucket)
             .upload(storagePath, file, {
                 contentType: mimeType,
+                cacheControl: parsed.kind === 'image' ? '60' : '3600',
                 upsert: false,
             });
         if (error) throw createUploadError(error);
@@ -402,14 +419,83 @@ export async function uploadFileObject(path, file, progressCallback) {
     };
 }
 
-export async function deleteFile(path) {
+/** Publish an independent copy without changing the private original. */
+export async function setImagePublic(id, publish) {
+    const client = await getSupabaseClient();
+    const user = await requireUser(client);
+    const assets = client.from(SUPABASE_CONFIG.assetsTable);
+    const { data: row, error: readError } = await assets.select('*')
+        .eq('id', id).eq('kind', 'image').eq('owner_id', user.id).single();
+    if (readError) throw createUploadError(readError);
+    if (!Object.hasOwn(row, 'public_path')) {
+        throw new Error('Image hosting is not set up yet. Apply the public images migration in Supabase.');
+    }
+    if (Boolean(row.public_path) === publish) return rowToItem(client, row);
+
+    const bucket = SUPABASE_CONFIG.publicImagesBucket;
+    const publicFiles = client.storage.from(bucket);
+    let publicPath = null;
+    if (publish) {
+        const extension = PUBLIC_IMAGE_EXTENSIONS.get(row.mime_type);
+        if (!extension || !/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Only JPEG, PNG, GIF, WebP and AVIF can have public links.');
+        // A new key on each publication avoids reactivating a revoked URL.
+        publicPath = `${user.id}/images/${id}/${crypto.randomUUID()}.${extension}`;
+        const originals = client.storage.from(SUPABASE_CONFIG.bucket);
+        const options = { destinationBucket: bucket };
+        let result = await originals.copy(row.storage_path, publicPath, options);
+        // Older uploads stored an escaped filename in the row while Storage's
+        // HTTP upload route could have decoded it. The copy endpoint takes a literal key.
+        const slash = row.storage_path.lastIndexOf('/');
+        const storedName = row.storage_path.slice(slash + 1);
+        const missing = [result.error?.statusCode, result.error?.status].some(code => String(code) === '404');
+        if (missing && storedName !== row.name && storedName === encodeURIComponent(row.name)
+            && !/[\\/]/.test(row.name) && !['.', '..'].includes(row.name)) {
+            result = await originals.copy(`${row.storage_path.slice(0, slash + 1)}${row.name}`, publicPath, options);
+        }
+        if (result.error) throw createUploadError(result.error);
+    } else {
+        const { error } = await publicFiles.remove([row.public_path]);
+        if (error) throw createUploadError(error);
+    }
+
+    // Compare-and-set protects against publishing an asset twice from two tabs.
+    let update = assets.update({ public_path: publicPath }).eq('id', id).eq('owner_id', user.id);
+    update = row.public_path ? update.eq('public_path', row.public_path) : update.is('public_path', null);
+    const { data, error } = await update.select('*').single();
+    if (error) {
+        if (publish) {
+            // Check before cleanup: the server might have applied the update but lost its response.
+            const latest = await assets.select('*').eq('id', id).maybeSingle();
+            if (latest.data?.public_path === publicPath) return rowToItem(client, latest.data);
+            if (!latest.error || error.code === 'PGRST116') {
+                const cleanup = await publicFiles.remove([publicPath]);
+                if (cleanup.error) console.warn('Could not clean up unused public image', cleanup.error);
+            }
+        }
+        throw createUploadError(error);
+    }
+    return rowToItem(client, data);
+}
+
+export async function deleteFile(path, { id = parseAssetIdFromStoragePath(path), image = false } = {}) {
     if (!path) return;
     const client = await getSupabaseClient();
-    await requireUser(client);
-    await client.storage.from(SUPABASE_CONFIG.bucket).remove([path]);
-    const id = parseAssetIdFromStoragePath(path);
+    const user = await requireUser(client);
+    if (image) {
+        // Recheck the row in case publication changed in another tab.
+        const { data, error } = await client.from(SUPABASE_CONFIG.assetsTable).select('*')
+            .eq('id', id).eq('kind', 'image').eq('owner_id', user.id).maybeSingle();
+        if (error) throw createUploadError(error);
+        if (data?.public_path) {
+            const result = await client.storage.from(SUPABASE_CONFIG.publicImagesBucket).remove([data.public_path]);
+            if (result.error) throw createUploadError(result.error);
+        }
+    }
+    const { error: objectError } = await client.storage.from(SUPABASE_CONFIG.bucket).remove([path]);
+    if (objectError) throw createUploadError(objectError);
     if (id) {
-        await client.from(SUPABASE_CONFIG.assetsTable).delete().eq('id', id);
+        const { error } = await client.from(SUPABASE_CONFIG.assetsTable).delete().eq('id', id);
+        if (error) throw createUploadError(error);
     }
 }
 

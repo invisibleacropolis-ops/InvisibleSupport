@@ -18,9 +18,9 @@ import * as Store from './shared/infrastructure/store.js';
 // =====================================================================
 // Phase V: Integration Modules
 // =====================================================================
-import * as SupabaseStorage from './shared/services/supabase-storage.js?v=20260706-2';
-import * as AuthClient from './shared/services/auth-client.js?v=20260706-2';
-import * as StorageManager from './shared/services/storage-manager.js?v=20260706-2';
+import * as SupabaseStorage from './shared/services/supabase-storage.js';
+import * as AuthClient from './shared/services/auth-client.js';
+import * as StorageManager from './shared/services/storage-manager.js';
 
 // =====================================================================
 // Phase VI: Feature Slices - Documents
@@ -55,13 +55,13 @@ import * as VideoUpload from './features/video/upload.js';
 // =====================================================================
 // Phase VI: Feature Slices - Settings & Storage
 // =====================================================================
-import * as SupabaseSettings from './features/settings/supabase-settings.js?v=20260706-2';
+import * as SupabaseSettings from './features/settings/supabase-settings.js';
 import * as StorageUI from './features/storage/ui.js';
 
 // =====================================================================
 // Shared UI Components
 // =====================================================================
-import * as SplitPane from './shared/ui/split-pane.js';
+import * as Workspace from './shared/ui/workspace.js';
 
 // =====================================================================
 // Expose to global scope for legacy compatibility during migration
@@ -136,8 +136,8 @@ function init() {
     VideoUpload.init();
 
     // Initialize UI components
-    SplitPane.init();
     initPanelToggles();
+    Workspace.init();
 
     // Expose modal functions globally for legacy code
     window.openStorageModal = StorageUI.openModal;

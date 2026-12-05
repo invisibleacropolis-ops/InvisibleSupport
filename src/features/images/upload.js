@@ -21,6 +21,8 @@ let progressFill = null;
 let progressLabel = null;
 let feedback = null;
 let dropzone = null;
+let publicInput, submitButton;
+let uploading = false;
 
 function resetFeedback() { Notifications.inline(feedback, ''); }
 function showFeedback(message, tone) { Notifications.inline(feedback, message, tone); }
@@ -61,6 +63,8 @@ async function processFiles(fileList) {
 
     resetFeedback();
     let lastImage = null;
+    const publish = publicInput?.checked;
+    const unpublished = [];
     const baseTitle = titleInput?.value.trim() ?? '';
     const baseAlt = altInput?.value.trim() ?? '';
 
@@ -72,17 +76,35 @@ async function processFiles(fileList) {
                 alt: baseAlt ? (files.length > 1 ? `${baseAlt} (${index + 1})` : baseAlt) : undefined,
             }, p => updateProgress(((index + p) / files.length) * 100, t('upload.progress', { name: file.name, percent: Math.round(p * 100) })));
             lastImage = rec;
+            if (publish) {
+                try { lastImage = await ImageStore.setPublic(rec.id, true); }
+                catch (err) { unpublished.push(`${file.name}: ${err.message}`); }
+            }
         } catch (err) { console.error('Image upload failed', err); const msg = describeError(file, err); showFeedback(msg, 'error'); Notifications.toast(msg, 'error'); hideProgress(); return; }
     }
 
     const summary = files.length > 1 ? t('upload.summaryImagesMultiple', { count: files.length }) : t('upload.summaryImagesSingle', { name: files[0]?.name ?? t('common.unknownFile') });
     updateProgress(100, summary);
-    showFeedback(t('upload.completeImages'), 'success');
-    Notifications.toast(t('notifications.imageUploadSuccess'), 'success');
     form?.reset();
-    if (fileInput) fileInput.value = '';
+    if (unpublished.length) {
+        showFeedback(`Uploaded, but could not publish: ${unpublished.join('; ')}`, 'error');
+    } else {
+        showFeedback(publish ? 'Images uploaded and published. Select one to copy its direct link.' : t('upload.completeImages'), 'success');
+        Notifications.toast(t('notifications.imageUploadSuccess'), 'success');
+    }
     setTimeout(() => hideProgress(), 600);
     if (lastImage) { ImageViewer?.selectImage?.(lastImage.id); setTimeout(() => ImageGallery?.focusItem?.(lastImage.id), 0); }
+}
+
+async function queueUpload(files) {
+    if (uploading) return;
+    uploading = true;
+    if (submitButton) submitButton.disabled = true;
+    try { await processFiles(files); }
+    finally {
+        uploading = false;
+        if (submitButton) submitButton.disabled = false;
+    }
 }
 
 export function init() {
@@ -98,15 +120,17 @@ export function init() {
     progressLabel = form.querySelector('[data-image-progress-label]');
     feedback = form.querySelector('[data-image-feedback]');
     dropzone = form.querySelector('[data-image-dropzone]');
+    publicInput = form.querySelector('[data-image-upload-public]');
+    submitButton = form.querySelector('[type="submit"]');
 
-    form.addEventListener('submit', e => { e.preventDefault(); processFiles(fileInput?.files ?? []); });
+    form.addEventListener('submit', e => { e.preventDefault(); queueUpload(fileInput?.files ?? []); });
     form.addEventListener('reset', () => { hideProgress(); resetFeedback(); });
     fileInput?.addEventListener('change', () => resetFeedback());
 
     if (dropzone) {
         ['dragenter', 'dragover'].forEach(ev => dropzone.addEventListener(ev, e => { e.preventDefault(); dropzone.classList.add('is-dragover'); }));
         ['dragleave', 'dragend'].forEach(ev => dropzone.addEventListener(ev, () => dropzone.classList.remove('is-dragover')));
-        dropzone.addEventListener('drop', e => { e.preventDefault(); dropzone.classList.remove('is-dragover'); if (e.dataTransfer?.files?.length) processFiles(e.dataTransfer.files); });
+        dropzone.addEventListener('drop', e => { e.preventDefault(); dropzone.classList.remove('is-dragover'); if (e.dataTransfer?.files?.length) queueUpload(e.dataTransfer.files); });
     }
     initialized = true;
 }

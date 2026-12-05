@@ -2,7 +2,7 @@
  * @fileoverview Supabase Auth client for email magic-link sign-in.
  */
 
-import { getRedirectUrl, getSupabaseClient, isSupabaseConfigured } from './supabase-client.js?v=20260706-2';
+import { getRedirectUrl, getSupabaseClient, isSupabaseConfigured } from './supabase-client.js';
 
 const LAST_EMAIL_KEY = 'invisibleSupport.supabaseEmail';
 
@@ -131,6 +131,7 @@ export async function sendMagicLink(email) {
         email: normalized,
         options: {
             emailRedirectTo: getRedirectUrl(),
+            shouldCreateUser: false,
         },
     });
     if (error) {

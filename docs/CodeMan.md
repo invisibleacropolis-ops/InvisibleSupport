@@ -42,7 +42,7 @@ Key characteristics:
 - The frontend is deployable directly to GitHub Pages or any static host.
 - JavaScript modules are organized into feature slices for images, documents, audio/video playback and upload, settings, and storage UI.
 - The Supabase publishable key is shipped to the browser. Security comes from authenticated sessions and RLS policies, not from hiding that key.
-- Uploaded files are private. The UI receives time-limited signed URLs for display and sharing.
+- Uploaded originals and metadata are private. The UI uses signed previews for those files. A separate image bucket serves only the raster images an owner explicitly publishes.
 - The UI stores only small preferences in `localStorage`; durable asset records and file bytes live in Supabase.
 - The checked-in `storage/*.json` files are migration inputs from the earlier repository-backed design. The running application does not use them as its live database.
 
@@ -50,8 +50,8 @@ Key characteristics:
 
 ### Prerequisites
 
-- Windows with PowerShell
-- A current Node.js and npm installation
+- Node.js 22 or later with npm
+- PowerShell only for the legacy import and live smoke scripts
 - Chromium installed by Playwright, if browser tests will be run
 - A Supabase project, if real authentication or storage operations will be tested
 
@@ -102,7 +102,8 @@ npm run test:update
 | `src/features/storage/` | Usage meter and clear-all modal |
 | `src/shared/config/` | Checked-in Supabase project configuration |
 | `src/shared/services/` | Supabase client, auth, object/metadata adapter, usage manager, and base resource store |
-| `src/shared/ui/` | Toasts, inline feedback, and resizable split panes |
+| `src/shared/ui/` | Toasts, inline feedback, and the desktop panel workspace |
+| `supabase/migrations/` | Additive backend upgrades, including the public image bucket |
 | `src/shared/infrastructure/` | General event bus and reactive proxy store |
 | `src/shared/localization/` | English strings and translation helpers |
 | `supabase/schema.sql` | Bucket, metadata table, indexes, and RLS policies |
@@ -114,17 +115,13 @@ npm run test:update
 
 `deploy_refactor.py` is a historical one-off script that removed a fixed line range from an older monolithic Index file. Its line assumptions no longer describe the current page. Do not run it as a deployment step.
 
-The `three` package is currently listed as an application dependency but is not imported by the active portal code.
-
 ## 5. Runtime architecture and startup
 
 ### 5.1 Browser entry point
 
 The page loads the Adobe Document Cloud View SDK with a deferred script and loads `src/main.js` as a module at the end of the body. Native modules are therefore the dependency system; there is no bundler.
 
-Some imports contain query-string versions such as `?v=20260706-2`. These are cache-busting suffixes for static hosting. The browser still resolves them to the same source files.
-
-The Supabase JavaScript client is not installed from `package.json`. It is dynamically imported at runtime from `https://esm.sh/@supabase/supabase-js@2`. Large-video uploads dynamically import the pinned `tus-js-client@4.3.1` browser ESM entry from the same CDN; do not replace it with the package's generic ESM entry because that entry defaults to the Node adapter. DOCX rendering dynamically loads Mammoth from jsDelivr. Office previews use Microsoft Office Online. A browser or Content Security Policy that blocks those origins will lose the corresponding functionality.
+Keep local imports query-free so all modules share one Supabase client and one auth state per page. The browser imports the pinned Supabase JS 2.120.0 ESM bundle from esm.sh. The same version is locked in `package.json` for deterministic browser tests. Resumable uploads use the pinned `tus-js-client@4.3.1` browser entry; its generic ESM entry defaults to a Node adapter. DOCX uses Mammoth 1.13.0 from jsDelivr, and Office previews use Microsoft Office Online. Blocking those origins removes the corresponding functionality.
 
 ### 5.2 Initialization order
 
@@ -139,7 +136,7 @@ The Supabase JavaScript client is not installed from `package.json`. It is dynam
 7. Initializes the image viewer, gallery, and upload controller.
 8. Initializes the audio and video players and libraries over the document-store snapshot.
 9. Initializes the dedicated audio and video upload controllers.
-10. Initializes resizable split panes.
+10. Initializes the configurable desktop workspace and mobile fallback.
 11. Attaches generic collapse/expand behavior to remaining `data-panel-toggle` buttons.
 
 The resource-store singletons are constructed when their modules are imported. Each store immediately starts a Supabase read. UI subscriptions receive an immediate snapshot, so the page can first render empty and then rerender when the asynchronous read finishes.
@@ -182,7 +179,7 @@ The following namespaces are exposed on `window`:
 - the semantic page skeleton;
 - all form controls and empty states;
 - `data-*` hooks used by JavaScript modules;
-- ARIA labels, live regions, dialogs, and split-pane separators;
+- ARIA labels, live regions, dialogs, and keyboard-operable workspace controls;
 - the Adobe SDK and main-module script tags.
 
 There are no templates or components compiled at build time. Feature modules locate the existing DOM and populate it or attach listeners.
@@ -230,30 +227,11 @@ The main grid contains:
 
 The Image Viewer, Document Viewer, Audio Player, and Video Player are permanently expanded and do not contain collapse buttons. Gallery, library, upload, and settings cards still use the generic collapse controller.
 
-### 6.5 Resizable split panes
+### 6.5 Desktop workspace
 
-The split-pane module treats each `.split-pane` as first panel, separator, and last panel. It controls the first panel width with `--split-left`.
+`workspace.js` registers all 13 cards as independent panels. `workspace-layout.js` owns the integer geometry and resolves collisions by moving displaced cards down a row at a time as needed. `workspace.css` draws the 24 px grid using the same cell size applied to panel coordinates and dimensions. Panel bodies scroll independently when content exceeds their size.
 
-Behavior:
-
-- Mouse drag and touch drag resize from 15% through 85%.
-- Arrow Left and Arrow Right change the split by 1 percentage point.
-- Holding Shift changes the keyboard step to 5 points.
-- Home moves to 15%; End moves to 85%.
-- The chosen percentage is stored in `localStorage` as `splitPane:<data-split-id>`.
-- Below 960 pixels, panels stack vertically and the separator is hidden.
-
-The image and document collection pairs opt into viewer-height matching. A `ResizeObserver` watches the viewer on the right and writes its live height to `--matched-viewer-height`. The gallery or library on the left uses that value as its vertical cap. Changes in preview content or horizontal width therefore update the paired height automatically.
-
-Within the capped left cards, the search controls stay fixed while the image list or document table uses internal `overflow: auto`. The document table header is sticky. A scrollbar is visible only when content actually exceeds the available height.
-
-To reset a bad saved divider position from the browser console:
-
-```js
-localStorage.removeItem('splitPane:img-split');
-localStorage.removeItem('splitPane:doc-split');
-location.reload();
-```
+Move and Resize accept pointer drag or arrow keys, with a four-cell Shift step. The placement menu keeps a panel anchored to the left half, right half, or full width on desktop window resize. Manually moving or resizing a docked panel frees it. Escape cancels a pointer gesture. Layout state lives in `localStorage` (`invisibleSupport.workspace.v1`); **Reset layout** clears it. At 960 px and below the original document order is stacked, and any saved desktop layout is retained.
 
 ## 7. State and event model
 
@@ -336,7 +314,8 @@ The backend uses `public.assets`:
 | `alt` | text | Image alternative text |
 | `mime_type` | text | MIME type used by viewers |
 | `size_bytes` | bigint | Client-reported file size |
-| `storage_path` | text | Object path in the private bucket |
+| `storage_path` | text | Original object path in the private bucket |
+| `public_path` | text, nullable | Object key of an explicitly published raster copy |
 | `width`, `height` | integer | Image dimensions when known |
 | `captured_at` | timestamptz | Image capture time when known |
 | `exif` | jsonb | Image metadata; defaults to an empty object |
@@ -359,7 +338,7 @@ The private bucket policies grant authenticated users access only when:
 The browser constructs paths in this form:
 
 ```text
-<user-id>/images/<asset-id>/<encoded-filename>
+<user-id>/images/<asset-id>/image.<ext>
 <user-id>/documents/<asset-id>/<encoded-filename>
 ```
 
@@ -374,14 +353,14 @@ Reading a collection:
 1. Require an authenticated user.
 2. Select rows matching `kind`.
 3. Order by `updated_at` descending.
-4. Create a signed URL for every row.
+4. Resolve the direct URL from a published image's `public_path`. Only unpublished images and private files need fresh signed URLs.
 5. Map snake_case database fields to the browser item shape.
 
-This creates one signed-URL request per returned item. Large libraries may therefore become request-heavy even though the row query is a single request.
+This creates one signed-URL request per private item. Public image URLs need no signing request.
 
 Writing a collection upserts all supplied rows by `id`. An empty array is a no-op in `writeItems`; explicit delete and clear paths perform removal.
 
-Uploading an image, document, or audio file through the compatibility path:
+Uploading a document through the base64 compatibility path:
 
 1. The feature store reads the browser `File` into a data URL.
 2. The base64 payload is passed to `uploadFile()` with a legacy-style path.
@@ -389,15 +368,13 @@ Uploading an image, document, or audio file through the compatibility path:
 4. It builds the user-owned Supabase path.
 5. It decodes base64 into a Blob and uploads with `upsert: false`.
 6. It returns the object path and a signed URL.
-7. The feature store then persists the metadata collection.
+7. The feature store persists the new metadata row.
 
-Uploading a video uses `uploadFileObject()` instead. The original browser `File` is sent without data-URL/base64 expansion. Files at or below 6 MiB use the standard Supabase Storage upload API; larger files use the Supabase resumable-upload endpoint through `tus-js-client`, with 6 MiB chunks and bounded automatic retries. Both routes retain `upsert: false`, use the same authenticated owner path and metadata persistence, and report transfer progress to the shared media-upload controller.
+Uploading an image, or using the dedicated audio/video upload forms, uses `uploadFileObject()` instead. The original browser `File` is sent without data-URL/base64 expansion. Files at or below 6 MiB use the standard Supabase Storage upload API; larger files use the Supabase resumable-upload endpoint through `tus-js-client`, with 6 MiB chunks and bounded automatic retries. Both routes retain `upsert: false`, use the same authenticated owner path and metadata persistence, and report transfer progress to the shared media-upload controller.
 
 The MIME type used during object upload is inferred from the filename in the storage adapter. The feature record retains the browser MIME type or its feature-specific fallback.
 
-Deleting a file removes the object and then deletes the metadata row whose ID is parsed from the third path segment. Resource-store removal subsequently persists the reduced in-memory collection.
-
-Downloading requires authentication and uses the Storage download API. Viewers use this as a fallback when a signed URL fetch fails and when opening a protected image in a new tab.
+Deleting a published image first removes its public copy and then removes the original and metadata. Other assets remove just the original and metadata. A failed operation stays visible for retry rather than reporting success. The private Storage download API requires authentication; document previews may use it as a signed-URL fallback.
 
 Compatibility methods named `readManifest`, `writeManifest`, and `deleteManifest` map legacy names containing `image` to the image kind and everything else to documents. `buildRawUrl()` and `looksLikePat()` are legacy stubs and currently return an empty string and `false`.
 
@@ -405,7 +382,7 @@ Compatibility methods named `readManifest`, `writeManifest`, and `deleteManifest
 
 Signed URLs expire after one hour under the current configuration. A record can remain valid while a copied link has expired. Reloading data generates new links. Do not treat `downloadUrl` or `blobUrl` as permanent public URLs.
 
-In the current Supabase model, `repoPath` means the private Supabase object path, not a Git repository path. `sha` is retained for compatibility but is normally empty. `blobUrl` generally mirrors the signed `downloadUrl` until a viewer creates a temporary local object URL.
+`repoPath` is the private Storage key, not a Git path. For a published image, `publicUrl` is the shareable `object/public` URL, and `downloadUrl` and `blobUrl` can use it for display. For a private asset, these preview URL fields are not persistent public links.
 
 ### 8.8 Storage usage accounting
 
@@ -518,12 +495,10 @@ The image controller supports file selection and drag/drop. Files are processed 
 
 For each file it:
 
-1. checks the projected application budget;
-2. validates type and browser-decodable dimensions;
-3. reads the file as base64 while reporting progress;
-4. uploads the object;
-5. persists metadata;
-6. publishes the updated collection.
+1. validates MIME and browser-decodable dimensions;
+2. uploads the original File and persists metadata;
+3. publishes a public copy only if opted in;
+4. refreshes the gallery and selects the last successfully uploaded image.
 
 For a multi-image upload, a supplied title and alt text receive numeric suffixes. On success the last uploaded image is selected and focused in the gallery.
 
@@ -539,7 +514,7 @@ The gallery subscribes to the image store and supports:
 - Delete-key and button removal;
 - focus recovery after deletion.
 
-The list scrolls internally inside the viewer-matched gallery card.
+The list is contained in the independently resizable gallery card.
 
 ### 10.5 Image viewer
 
@@ -549,10 +524,10 @@ The image viewer supports:
 - zoom from 25% to 200%;
 - EXIF orientation transforms;
 - title, filename, dimensions, size, type, alt text, capture date, and selected EXIF display;
-- direct-link display;
-- protected download and open-in-new-tab behavior.
+- public link copy, open, and unpublish controls;
+- a separate signed preview for private images.
 
-When opening a Supabase-backed image, the viewer downloads the private object, creates a temporary Blob URL, opens it, and schedules revocation after one minute.
+Publishing copies the private original server-side into the public raster bucket with a new, immutable key and updates `public.assets.public_path`. Existing originals are never published implicitly. Unpublishing removes that copy and clears `public_path`; a republish uses a new key. The HTTPS link does not expire but stops working at origin when the copy is removed. Cached or downloaded copies are outside the portal's control.
 
 ## 11. Document feature slice
 
@@ -612,7 +587,7 @@ Text previews are truncated after 100,000 characters.
 
 The resource cache is keyed by document ID and a revision derived from `sha` or `updatedAt`. It stores a Blob, object URL, MIME type, and cleanup function. Cache entries are discarded when a document disappears. A render token prevents a slow previous selection from overwriting a newer selection.
 
-The PDF preview surface uses a responsive vertical size of `min(105vh, 63rem)`, 50% taller than the original preview height. Its width remains fluid at 100%. The paired Document Library follows the resulting Document Viewer height through the split-pane height observer.
+The PDF preview surface uses a responsive vertical size of `min(105vh, 63rem)` and a fluid width. The containing desktop panel scrolls if needed and can be resized independently of the Document Library.
 
 The Adobe client ID is checked into the viewer module and may be restricted by configured domains. Adobe readiness times out after ten seconds. Mammoth and Office previews require their external services to be reachable.
 
@@ -639,11 +614,11 @@ Transport behavior:
 
 Audio and video have independent Playlist enabled and loop-mode preferences in `localStorage`. Queue membership and ordering are intentionally session-memory state and reset on a reload. Enabling Playlist while an item is selected inserts that item into its queue. Disabling Playlist does not delete the session queue, so toggling it back on restores the queue; it does disable Playlist loop mode.
 
-Each media library is height-matched to its player and scrolls internally. Each separator uses the shared pointer, touch, and keyboard resize implementation, with its own persisted split percentage.
+Each media library and player has its own desktop panel. The default layout places them side by side; each can move, dock, and resize without changing the underlying playback state.
 
 ### 11.7 Dedicated media uploads
 
-Audio Upload and Video Upload are two cards in a separate resizable split row. Both use the shared queued-upload controller. The controller rejects files outside the media type, deduplicates by filename/size/last-modified timestamp, supports input selection and drag-and-drop, provides per-file removal and clear-all controls, uploads sequentially, and reports aggregate progress. It does not impose a client-side byte limit. A dropped valid file begins processing the current queue immediately; files selected with Browse remain queued until Submit.
+Audio Upload and Video Upload are independent workspace cards. Both use the shared queued-upload controller. The controller rejects files outside the media type, deduplicates by filename/size/last-modified timestamp, supports input selection and drag-and-drop, provides per-file removal and clear-all controls, uploads sequentially, and reports aggregate progress. It does not impose a client-side byte limit. A dropped valid file begins processing the current queue immediately; files selected with Browse remain queued until Submit.
 
 Successful audio uploads call `DocumentStore.createDocument()`. Successful video uploads call `DocumentStore.createDocumentFromFile()` so the original `File` reaches the direct/resumable Storage route without base64 conversion. Both then select and focus the last item in the corresponding media player and library without autoplay. The upload cards do not introduce media stores: deleting the resulting record from any document-backed library removes the same Supabase object and metadata row.
 
@@ -693,20 +668,14 @@ sequenceDiagram
 ### 12.4 Clear all
 
 1. Storage UI calls both feature `clearAll()` methods.
-2. Each store attempts to delete all known objects.
-3. Each metadata kind is cleared.
-4. In-memory items become empty and subscribers rerender.
+2. Each store deletes assets individually, including their public copies if any.
+3. Successful deletions leave the visible list and the storage total is updated. Failures stop that store's clear operation and can be retried.
 
 ## 13. Provisioning Supabase
 
 ### 13.1 Create backend objects
 
-Run `supabase/schema.sql` in the target project SQL Editor. Confirm:
-
-- the `invisible-support-assets` bucket exists and is private;
-- `public.assets` exists;
-- RLS is enabled;
-- all four metadata policies and all four storage-object policies exist.
+Run `supabase/schema.sql` for a new project, then apply the SQL files under `supabase/migrations/` in order. For a project with the base schema already applied, only apply the missing migrations. See [Setup.md](../Setup.md) for owner auth and real anonymous-read verification.
 
 The schema deliberately does not attempt to alter ownership or enable RLS on `storage.objects`; Supabase manages that table.
 
@@ -809,11 +778,12 @@ The current functional checks verify:
 - magic-link button availability and connection-test gating;
 - permanently expanded image/document/audio/video viewers;
 - absence of viewer collapse buttons;
-- gallery/library height matching for all four viewer split pairs;
+- desktop movement, two-axis resize, docking, layout persistence, reset, and responsive fallback;
+- public image publishing, anonymous image retrieval, unpublishing, deletion, and clipboard fallback against a mocked Supabase backend;
 - internal vertical overflow configuration;
 - keyboard and mouse resizing of all collection/viewer dividers;
 - Audio and Video native-control, metadata-preload, Playlist visibility, and loop-option state contracts;
-- dedicated media-upload type filters, hidden empty queues, and keyboard/mouse resizing of the upload split.
+- dedicated media-upload type filters, hidden empty queues, and docking the panel itself; the PostgreSQL contract test separately checks migration access policies.
 
 Run:
 
@@ -925,8 +895,8 @@ The upload controllers map both configuration and authentication failures to the
 
 ### Split pane is stuck or unexpectedly narrow
 
-- Clear the relevant `splitPane:*` localStorage key.
-- Confirm the separator has `data-split-handle` and the container has `data-split-id`.
+- Use **Reset layout**, or clear `invisibleSupport.workspace.v1` in localStorage.
+- Check that the viewport is desktop-width; on smaller screens the panels stack and the desktop controls are hidden.
 - Confirm width is between the enforced 15% and 85% bounds.
 - At widths below 960 pixels, the horizontal handle is intentionally hidden.
 
@@ -939,7 +909,7 @@ The upload controllers map both configuration and authentication failures to the
 
 ### Copy button does nothing
 
-The current markup includes `data-copy` and `data-copy-target` hooks, and the utility module contains `copyToClipboard()`, but no active controller delegates clicks for the library/direct-link copy buttons. The clipboard confirmation modal also lacks an active controller. Wire these hooks before treating Copy as a supported end-to-end behavior.
+Only published images show a public Copy button. The controller tries the async Clipboard API and a legacy copy fallback. If both are denied, it selects the input and instructs the user to copy manually. The document viewer copies a temporary signed link, not a permanent public URL.
 
 ### UI displays a localization key
 
@@ -959,10 +929,9 @@ Search the English dictionary for that key. Missing keys are returned verbatim. 
 - Image, document, and audio uploads still convert whole files to data URLs/base64 in browser memory. Video uses the direct/resumable File path.
 - Metadata persistence after object upload is not transactional.
 - Store reloads are not directly driven by auth-state subscriptions.
-- Storage reads create a signed URL request for every asset.
+- Storage reads create a signed URL request for every private asset.
 - `repoPath`, `sha`, and manifest-named methods are compatibility terminology from the older repository storage design.
 - `deploy_refactor.py` is obsolete for the current Index structure.
-- The installed `three` runtime dependency is unused by the current portal.
 
 ## 19. Safe extension recipes
 
@@ -1003,7 +972,7 @@ Update all of these as one change:
 2. Search for every selector before renaming it.
 3. Preserve labels, live regions, and ARIA relationships.
 4. Test desktop, tablet, and mobile layouts.
-5. For split panes, test keyboard and pointer resizing plus height matching.
+5. Test keyboard and pointer movement/resizing, docking, persistence, and mobile fallback.
 
 ### Change authentication behavior
 

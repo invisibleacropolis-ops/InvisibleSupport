@@ -9,6 +9,7 @@ export const SUPABASE_CONFIG = {
     projectUrl: 'https://guoyqsfvqllyhlsrknml.supabase.co',
     publishableKey: 'sb_publishable_ed-VTx2u60tI9SnQeVbGRQ_IEHA36FO',
     bucket: 'invisible-support-assets',
+    publicImagesBucket: 'invisible-support-public-images',
     assetsTable: 'assets',
     signedUrlExpiresInSeconds: 60 * 60,
 };

@@ -4,7 +4,7 @@
  */
 
 import { t } from '../../shared/localization/index.js';
-import * as Utils from '../../shared/utils.js';
+import * as SupabaseStorage from '../../shared/services/supabase-storage.js';
 import { BaseResourceStore } from '../../shared/services/base-store.js';
 
 const STORAGE_KEY = 'invisibleSupport.images';
@@ -24,7 +24,7 @@ const SUPPORTED_IMAGE_TYPES = new Set([
 class ImageStore extends BaseResourceStore {
     constructor() {
         super(STORAGE_KEY, 'uploads/images');
-        this.load();
+        this.changingVisibility = new Set();
     }
 
     /**
@@ -50,7 +50,11 @@ class ImageStore extends BaseResourceStore {
             jpeg: 'image/jpeg',
             gif: 'image/gif',
             webp: 'image/webp',
+            avif: 'image/avif',
             heic: 'image/heic',
+            heif: 'image/heif',
+            tif: 'image/tiff',
+            tiff: 'image/tiff',
             svg: 'image/svg+xml',
         };
         return lookup[extension] || fallback;
@@ -165,17 +169,9 @@ class ImageStore extends BaseResourceStore {
             throw sizeError;
         }
 
-        const dataUrl = await Utils.readFileAsDataUrl(file, progressCallback);
-        // Note: EXIF parsing removed for simplicity - can be added back if needed
-        const exif = {};
-
-        const base64 = Utils.dataUrlToBase64(dataUrl);
-        const imageRecord = this.normalizeImage(file, extras, dimensions, exif);
-
-        const uploadInfo = await this.uploadToSupabase(
-            imageRecord.id,
-            imageRecord.name,
-            base64
+        const imageRecord = this.normalizeImage(file, extras, dimensions, {});
+        const uploadInfo = await this.uploadFileToSupabase(
+            imageRecord.id, imageRecord.name, file, progressCallback
         );
 
         Object.assign(imageRecord, uploadInfo);
@@ -187,8 +183,27 @@ class ImageStore extends BaseResourceStore {
 
     // Helper methods compatibility
 
-    removeImage(id) {
-        return this.remove(id);
+    async setPublic(id, publish) {
+        if (this.changingVisibility.has(id)) throw new Error('This image is already being updated.');
+        const ownerId = this.ownerId;
+        this.changingVisibility.add(id);
+        try {
+            const updated = await SupabaseStorage.setImagePublic(id, publish);
+            if (ownerId === this.ownerId) {
+                this.items = this.items.map(item => item.id === id ? updated : item);
+                this.notify();
+            }
+            return updated;
+        } finally {
+            this.changingVisibility.delete(id);
+        }
+    }
+
+    async remove(id) {
+        if (this.changingVisibility.has(id)) throw new Error('Wait until the image finishes updating.');
+        this.changingVisibility.add(id);
+        try { await super.remove(id); }
+        finally { this.changingVisibility.delete(id); }
     }
 
     getImage(id) {
@@ -206,7 +221,8 @@ const store = new ImageStore();
 // Export bound methods
 export const subscribe = store.subscribe.bind(store);
 export const createImage = store.createImage.bind(store);
-export const removeImage = store.removeImage.bind(store);
+export const setPublic = store.setPublic.bind(store);
+export const removeImage = store.remove.bind(store);
 export const getImage = store.getImage.bind(store);
 export const getImages = store.getImages.bind(store);
 export const clearAll = store.clearAll.bind(store);
@@ -215,6 +231,7 @@ export const clearAll = store.clearAll.bind(store);
 export default {
     subscribe,
     createImage,
+    setPublic,
     removeImage,
     getImage,
     getImages,
